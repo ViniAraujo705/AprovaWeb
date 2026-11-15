@@ -50,10 +50,10 @@ import { NotificationBell } from '@/components/notification-bell'
 import { NotificationPopups } from '@/components/notification-popups'
 import { AccountSwitcher } from '@/components/account-switcher'
 import { AgencyLogo } from '@/components/agency-logo'
+import { DemoBanner } from '@/components/demo-banner'
 import { teamRoleLabel, type Role, type TeamRole } from '@/lib/types'
 import { AnimatePresence, motion, useReducedMotion } from '@/components/motion'
 import { useBrandAccentStyle } from '@/lib/theme'
-import { DemoBanner } from '@/components/demo-banner'
 
 type NavItem = {
   href: string
@@ -106,6 +106,7 @@ const navModules: NavModule[] = [
     icon: CalendarDays,
     items: [
       { href: '/calendario', label: 'Calendário', icon: CalendarDays },
+      { href: '/publicacoes', label: 'Publicações', icon: CalendarClock },
       { href: '/checkday', label: 'CheckDay', icon: NotebookPen },
     ],
   },

@@ -2161,6 +2161,7 @@ const DEMO_PLAN_LIMITS: Record<PlanId, PlanStatus['limits']> = {
     pdfReports: false,
     priorityQueue: false,
     teamPerformance: false,
+    publishContent: false,
     storageGb: 10,
   },
   free: {
@@ -2172,6 +2173,7 @@ const DEMO_PLAN_LIMITS: Record<PlanId, PlanStatus['limits']> = {
     pdfReports: false,
     priorityQueue: false,
     teamPerformance: false,
+    publishContent: false,
     storageGb: 5,
   },
   pro: {
@@ -2183,6 +2185,7 @@ const DEMO_PLAN_LIMITS: Record<PlanId, PlanStatus['limits']> = {
     pdfReports: true,
     priorityQueue: false,
     teamPerformance: false,
+    publishContent: true,
     storageGb: 100,
   },
   agencia: {
@@ -2194,6 +2197,7 @@ const DEMO_PLAN_LIMITS: Record<PlanId, PlanStatus['limits']> = {
     pdfReports: true,
     priorityQueue: true,
     teamPerformance: true,
+    publishContent: true,
     storageGb: 500,
   },
 }

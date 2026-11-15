@@ -949,6 +949,8 @@ export interface PlanLimits {
   pdfReports: boolean
   priorityQueue: boolean
   teamPerformance: boolean
+  /** Agendar/publicar vídeos aprovados no Instagram e Facebook (Meta). */
+  publishContent: boolean
   storageGb: number | null
 }
 
@@ -1221,6 +1223,68 @@ export interface GoogleDriveStatus {
   connected: boolean
   /** Conta Google conectada, quando disponível. */
   email: string | null
+}
+
+/** Rede de um perfil conectado via Meta (agendamento de publicações). */
+export type SocialPlatform = 'facebook' | 'instagram'
+
+/**
+ * Página do Facebook ou Instagram profissional que a agência pode usar para
+ * publicar (GET /integrations/meta/status). `client` é o cliente da agência
+ * a quem o perfil pertence (pré-seleciona no agendamento).
+ */
+export interface SocialProfile {
+  id: string
+  platform: SocialPlatform
+  name: string
+  username: string | null
+  photoUrl: string | null
+  /** false quando a conta conectada perdeu acesso a este perfil. */
+  active: boolean
+  client: { id: string; name: string } | null
+}
+
+/**
+ * Onde o vídeo sai em cada rede. No Instagram, todo vídeo de feed via API é
+ * Reels: `ig_feed` aparece no feed e na aba Reels, `ig_reels` só na aba.
+ */
+export type SocialFormat = 'ig_feed' | 'ig_reels' | 'ig_story' | 'fb_video' | 'fb_reel'
+
+export type SocialPostStatus = 'agendado' | 'publicando' | 'publicado' | 'parcial' | 'erro' | 'cancelado'
+
+/** Um destino (perfil + formato) de uma publicação, com status próprio. */
+export interface ScheduledPostTarget {
+  id: string
+  format: SocialFormat
+  status: SocialPostStatus
+  permalink: string | null
+  error: string | null
+  attempts: number
+  publishedAt: string | null
+  profile: Pick<SocialProfile, 'id' | 'platform' | 'name' | 'username' | 'photoUrl' | 'active'>
+}
+
+/** Publicação agendada (ou já publicada) de um vídeo aprovado. */
+export interface ScheduledPost {
+  id: string
+  caption: string
+  scheduledAt: string
+  /** Agregado dos destinos (`parcial` = uns saíram, outros falharam). */
+  status: SocialPostStatus
+  createdAt: string | null
+  video: { id: string; title: string; posterUrl: string | null; projectId: string | null }
+  client: { id: string; name: string } | null
+  createdBy: { id: string; name: string } | null
+  targets: ScheduledPostTarget[]
+}
+
+/** Conexão da AGÊNCIA com a Meta (Instagram + Facebook). */
+export interface MetaStatus {
+  /** false = o servidor ainda não tem o App da Meta configurado. */
+  configured: boolean
+  connected: boolean
+  facebookUserName: string | null
+  profiles: SocialProfile[]
 }
 
 /** Arquivo ou pasta do Google Drive da conta conectada. */

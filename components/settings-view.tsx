@@ -415,6 +415,7 @@ const EMAIL_TYPE_GROUPS: { title: string; types: NotificationType[] }[] = [
   { title: 'Cliente', types: ['aprovacao_cliente', 'ajuste_solicitado', 'comentario_cliente', 'avaliacao_cliente', 'aguardando_cliente'] },
   { title: 'Prazos e agenda', types: ['prazo_vencido', 'prazo_proximo', 'lembrete_gravacao'] },
   { title: 'Kanban', types: ['nova_demanda', 'mencao_demanda', 'comentario_demanda'] },
+  { title: 'Publicações', types: ['publicacao_erro', 'publicacao_ok'] },
 ]
 
 /** Lista plana (usada para saber se algum tipo ficou de fora dos grupos). */
