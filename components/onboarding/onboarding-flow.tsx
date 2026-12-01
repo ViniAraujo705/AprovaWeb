@@ -50,7 +50,7 @@ const EASE = [0.22, 1, 0.36, 1] as const
 
 /** Mesmas datas de `launch-promo-celebration.tsx` (promo: conta nova já nasce no Agência). */
 const PROMO_STARTS_AT = new Date('2026-11-10T00:00:00-03:00').getTime()
-const PROMO_ENDS_AT = new Date('2026-12-01T00:00:00-03:00').getTime()
+const PROMO_ENDS_AT = new Date('2027-01-01T00:00:00-03:00').getTime()
 const PROMO_SEEN_KEY_PREFIX = 'check:promo-lancamento-visto:'
 
 function nextPlanFor(plan: PlanId): PlanId | null {
