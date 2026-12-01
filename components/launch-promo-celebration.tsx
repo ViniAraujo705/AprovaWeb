@@ -10,14 +10,14 @@ import { usePlanLimit } from '@/components/plan-limit-provider'
 import { shouldShowOnboarding } from '@/lib/onboarding'
 
 /**
- * Promo de lançamento: quem cria a conta de 10/11/2026 até o fim de 30/11/2026
+ * Promo de lançamento: quem cria a conta de 10/11/2026 até o fim de 31/12/2026
  * (horário de Brasília) já nasce no plano Agência — o backend aplica isso no
  * cadastro (src/plans/launch-promo.config.ts no Aprova-back; as datas daqui
  * precisam bater com as de lá). Esta tela agradece e explica o presente, uma
  * vez por usuário. `?boas-vindas=1` força a exibição, pra conferir o visual.
  */
 const PROMO_STARTS_AT = new Date('2026-11-10T00:00:00-03:00').getTime()
-const PROMO_ENDS_AT = new Date('2026-12-01T00:00:00-03:00').getTime()
+const PROMO_ENDS_AT = new Date('2027-01-01T00:00:00-03:00').getTime()
 const SEEN_KEY_PREFIX = 'check:promo-lancamento-visto:'
 
 /**
@@ -197,7 +197,7 @@ export function Celebration({ firstName, onClose }: { firstName: string; onClose
                 Bora dar o primeiro check
                 <ArrowRight className="size-5 transition-transform group-hover:translate-x-1" />
               </motion.button>
-              <p className="text-xs text-deep-muted">Promo válida para cadastros até 30 de novembro.</p>
+              <p className="text-xs text-deep-muted">Promo válida para cadastros até 31 de dezembro.</p>
             </motion.div>
           </div>
         </div>
