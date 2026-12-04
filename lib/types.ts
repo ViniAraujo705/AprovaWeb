@@ -1245,6 +1245,59 @@ export interface SocialProfile {
 }
 
 /**
+ * Métricas de uma publicação (ou soma de várias). A Meta não devolve todas
+ * para todo tipo de mídia: ausente = indisponível, não zero.
+ */
+export interface SocialMetrics {
+  views?: number
+  reach?: number
+  likes?: number
+  comments?: number
+  shares?: number
+  saves?: number
+  interactions?: number
+  clicks?: number
+  /** Tempo médio assistido do Reels, em ms. */
+  avgWatchMs?: number
+}
+
+/** Perfil do cliente com os totais do período (GET /social-insights/clientes/:id). */
+export interface SocialInsightsProfile {
+  id: string
+  platform: SocialPlatform
+  name: string
+  username: string | null
+  photoUrl: string | null
+  active: boolean
+  followers: number | null
+  syncedAt: string | null
+  /** Última sincronização falhou (ex.: permissão de insights faltando). */
+  error: string | null
+  totals: SocialMetrics & { posts: number }
+}
+
+/** Uma publicação da conta do cliente (feita ou não pelo Check). */
+export interface SocialInsightsPost {
+  id: string
+  profileId: string
+  platform: SocialPlatform
+  /** IG: REELS | FEED | STORY; FB: post. */
+  kind: string
+  mediaType: string | null
+  caption: string | null
+  thumbUrl: string | null
+  permalink: string | null
+  publishedAt: string
+  metrics: SocialMetrics
+}
+
+export interface ClientSocialInsights {
+  days: number
+  profiles: SocialInsightsProfile[]
+  posts: SocialInsightsPost[]
+}
+
+/**
  * Onde o vídeo sai em cada rede. No Instagram, todo vídeo de feed via API é
  * Reels: `ig_feed` aparece no feed e na aba Reels, `ig_reels` só na aba.
  */

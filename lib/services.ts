@@ -184,6 +184,9 @@ import type {
   SocialFormat,
   SocialPostStatus,
   SocialProfile,
+  SocialMetrics,
+  SocialInsightsPost,
+  ClientSocialInsights,
   ProjectDriveItem,
   DriveImport,
   DriveImportStatus,
@@ -4278,6 +4281,150 @@ export const metaService = {
       return delay(undefined, 300)
     }
     await api.delete('/integrations/meta/disconnect')
+  },
+}
+
+/* ------------------------- insights das redes (IG/FB) ------------------------- */
+
+function mapSocialMetrics(raw: Raw): SocialMetrics {
+  const num = (keys: string[]) => {
+    const value = pick<unknown>(raw, keys, undefined)
+    return typeof value === 'number' && Number.isFinite(value) ? value : undefined
+  }
+  return {
+    views: num(['views']),
+    reach: num(['alcance', 'reach']),
+    likes: num(['curtidas', 'likes']),
+    comments: num(['comentarios', 'comments']),
+    shares: num(['compartilhamentos', 'shares']),
+    saves: num(['salvamentos', 'saves', 'saved']),
+    interactions: num(['interacoes', 'interactions']),
+    clicks: num(['cliques', 'clicks']),
+    avgWatchMs: num(['tempoMedioMs', 'avgWatchMs']),
+  }
+}
+
+function mapClientSocialInsights(raw: Raw): ClientSocialInsights {
+  return {
+    days: Number(pick(raw, ['dias', 'days'], 30)) || 30,
+    profiles: asArray(pick(raw, ['perfis', 'profiles'], [])).map((p: Raw) => {
+      const totals = pick<Raw>(p, ['totais', 'totals'], {})
+      return {
+        id: String(pick(p, ['id'], cryptoId())),
+        platform: pick<string>(p, ['plataforma', 'platform'], 'instagram') === 'facebook' ? 'facebook' : 'instagram',
+        name: pick(p, ['nome', 'name'], ''),
+        username: pick<string | null>(p, ['username'], null),
+        photoUrl: pick<string | null>(p, ['fotoUrl', 'photoUrl'], null),
+        active: Boolean(pick(p, ['ativo', 'active'], true)),
+        followers: pick<number | null>(p, ['seguidores', 'followers'], null),
+        syncedAt: pick<string | null>(p, ['sincronizadoEm', 'syncedAt'], null),
+        error: pick<string | null>(p, ['erro', 'error'], null),
+        totals: { ...mapSocialMetrics(totals), posts: Number(pick(totals, ['publicacoes', 'posts'], 0)) || 0 },
+      }
+    }),
+    posts: asArray(pick(raw, ['publicacoes', 'posts'], [])).map((m: Raw) => ({
+      id: String(pick(m, ['id'], cryptoId())),
+      profileId: String(pick(m, ['profileId'], '')),
+      platform: pick<string>(m, ['plataforma', 'platform'], 'instagram') === 'facebook' ? 'facebook' : 'instagram',
+      kind: pick(m, ['tipo', 'kind'], 'FEED'),
+      mediaType: pick<string | null>(m, ['midiaTipo', 'mediaType'], null),
+      caption: pick<string | null>(m, ['legenda', 'caption'], null),
+      thumbUrl: pick<string | null>(m, ['thumbUrl'], null),
+      permalink: pick<string | null>(m, ['permalink'], null),
+      publishedAt: pick(m, ['publicadoEm', 'publishedAt'], new Date().toISOString()),
+      metrics: mapSocialMetrics(pick<Raw>(m, ['metricas', 'metrics'], {})),
+    })),
+  }
+}
+
+function demoClientSocialInsights(clientId: string, days: number): ClientSocialInsights {
+  // Números determinísticos por cliente, pra tela não "pular" a cada refetch.
+  let seed = [...clientId].reduce((acc, ch) => acc + ch.charCodeAt(0), 7)
+  const rand = (max: number) => {
+    seed = (seed * 9301 + 49297) % 233280
+    return Math.floor((seed / 233280) * max)
+  }
+  const profiles = [
+    { id: `${clientId}-ig`, platform: 'instagram' as const, name: 'Perfil do cliente', username: 'cliente.oficial' },
+    { id: `${clientId}-fb`, platform: 'facebook' as const, name: 'Página do cliente', username: null },
+  ]
+  const posts: SocialInsightsPost[] = []
+  const count = Math.max(3, Math.round(days / 3))
+  for (let i = 0; i < count; i++) {
+    const profile = profiles[i % 3 === 2 ? 1 : 0]
+    const ig = profile.platform === 'instagram'
+    const views = 800 + rand(25000)
+    const likes = Math.round(views * (0.02 + rand(60) / 1000))
+    const comments = Math.round(likes * 0.06)
+    const shares = Math.round(likes * 0.1)
+    const saves = ig ? Math.round(likes * 0.12) : undefined
+    posts.push({
+      id: `${clientId}-m${i}`,
+      profileId: profile.id,
+      platform: profile.platform,
+      kind: ig ? (i % 2 === 0 ? 'REELS' : 'FEED') : 'post',
+      mediaType: 'VIDEO',
+      caption: ['Bastidores da gravação de hoje 🎬', 'Lançamento da nova coleção ✨', 'Dica rápida do especialista', 'Depoimento de cliente 💬', 'Promo da semana — corre!'][i % 5],
+      thumbUrl: null,
+      permalink: null,
+      publishedAt: new Date(Date.now() - (i * days * 86_400_000) / count - 3_600_000).toISOString(),
+      metrics: {
+        views,
+        reach: Math.round(views * 0.7),
+        likes,
+        comments,
+        shares,
+        saves,
+        interactions: likes + comments + shares + (saves ?? 0),
+        avgWatchMs: ig && i % 2 === 0 ? 4000 + rand(9000) : undefined,
+      },
+    })
+  }
+  return {
+    days,
+    profiles: profiles.map((profile) => {
+      const own = posts.filter((post) => post.profileId === profile.id)
+      const sum = (key: keyof SocialMetrics) => own.reduce((acc, post) => acc + (post.metrics[key] ?? 0), 0)
+      return {
+        ...profile,
+        photoUrl: null,
+        active: true,
+        followers: profile.platform === 'instagram' ? 12480 : 3310,
+        syncedAt: new Date(Date.now() - 2 * 3_600_000).toISOString(),
+        error: null,
+        totals: {
+          posts: own.length,
+          views: sum('views'),
+          reach: sum('reach'),
+          likes: sum('likes'),
+          comments: sum('comments'),
+          shares: sum('shares'),
+          saves: sum('saves'),
+          interactions: sum('interactions'),
+        },
+      }
+    }),
+    posts,
+  }
+}
+
+/**
+ * Insights do Instagram/Facebook de um cliente: TODAS as publicações dos
+ * perfis vinculados a ele (não só as feitas pelo Check). O back guarda em
+ * cache e atualiza 1x/dia; `refresh` força uma leitura na Meta (limitada a
+ * 1 a cada 10 min por perfil).
+ */
+export const socialInsightsService = {
+  async forClient(clientId: string, days: number, signal?: AbortSignal): Promise<ClientSocialInsights> {
+    if (isDemo()) return delay(demoClientSocialInsights(clientId, days))
+    const res = await api.get<Raw>(`/social-insights/clientes/${clientId}?dias=${days}`, { signal })
+    return mapClientSocialInsights(res)
+  },
+
+  async refresh(clientId: string, days: number): Promise<ClientSocialInsights> {
+    if (isDemo()) return delay(demoClientSocialInsights(clientId, days), 900)
+    const res = await api.post<Raw>(`/social-insights/clientes/${clientId}/atualizar?dias=${days}`, {})
+    return mapClientSocialInsights(res)
   },
 }
 
