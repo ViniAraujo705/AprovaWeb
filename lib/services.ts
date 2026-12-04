@@ -178,6 +178,15 @@ import type {
   GalleryVideoItem,
   GoogleDriveItem,
   GoogleDriveStatus,
+  MetaStatus,
+  ScheduledPost,
+  ScheduledPostTarget,
+  SocialFormat,
+  SocialPostStatus,
+  SocialProfile,
+  SocialMetrics,
+  SocialInsightsPost,
+  ClientSocialInsights,
   ProjectDriveItem,
   DriveImport,
   DriveImportStatus,
@@ -1209,7 +1218,7 @@ export const authService = {
   async myAccounts(signal?: AbortSignal): Promise<AccountOption[]> {
     if (isDemo()) {
       await delay(null, 200)
-      return [{ accountId: 'demo-account', nomeAgencia: 'Agência de exemplo', role: demoUser.teamRole, isCurrent: true }]
+      return [{ accountId: 'demo-account', nomeAgencia: 'Agência de exemplo (demo)', role: demoUser.teamRole, isCurrent: true }]
     }
     const res = await api.get<Raw[]>('/auth/my-accounts', { signal })
     return asArray<Raw>(res).map(mapAccountOption)
@@ -3515,6 +3524,7 @@ function mapPlanStatus(raw: Raw): PlanStatus {
       ),
       priorityQueue: Boolean(pick(limitsRaw, ['priorityQueue', 'priorityProcessing'], false)),
       teamPerformance: Boolean(pick(limitsRaw, ['teamPerformance'], false)),
+      publishContent: Boolean(pick(limitsRaw, ['publishContent'], false)),
       storageGb: pick<number | null>(limitsRaw, ['storageGb'], null),
     },
     usage: {
@@ -4150,6 +4160,505 @@ export const googleCalendarService = {
       return delay(undefined, 300)
     }
     await api.delete('/integrations/google-calendar/disconnect')
+  },
+}
+
+/* ------------------------------ meta (IG/FB) ------------------------------ */
+
+function mapSocialProfile(raw: Raw): SocialProfile {
+  const client = pick<Raw | null>(raw, ['cliente', 'client'], null)
+  return {
+    id: String(pick(raw, ['id'], cryptoId())),
+    platform: pick<string>(raw, ['plataforma', 'platform'], 'instagram') === 'facebook' ? 'facebook' : 'instagram',
+    name: pick(raw, ['nome', 'name'], ''),
+    username: pick<string | null>(raw, ['username'], null),
+    photoUrl: pick<string | null>(raw, ['fotoUrl', 'photoUrl', 'pictureUrl'], null),
+    active: Boolean(pick(raw, ['ativo', 'active'], true)),
+    client: client
+      ? { id: String(pick(client, ['id'], '')), name: pick(client, ['nome', 'name'], '') }
+      : null,
+  }
+}
+
+function mapMetaStatus(raw: Raw): MetaStatus {
+  return {
+    configured: Boolean(pick(raw, ['configured'], false)),
+    connected: Boolean(pick(raw, ['connected'], false)),
+    facebookUserName: pick<string | null>(raw, ['fbUserName', 'facebookUserName'], null),
+    profiles: asArray(pick(raw, ['profiles', 'perfis'], [])).map(mapSocialProfile),
+  }
+}
+
+// Estado do modo demo da integração com a Meta. Fica aqui (e não em
+// lib/demo.ts) porque é só desta integração; uma nova export em demo.ts
+// também exigiria reiniciar o `next dev` (ver CLAUDE.md).
+// Persistido no localStorage (como o demo do Google Drive) porque a volta do
+// "OAuth" recarrega a página.
+const DEMO_META_KEY = 'aprova_demo_meta'
+const DEMO_META_EMPTY: MetaStatus = { configured: true, connected: false, facebookUserName: null, profiles: [] }
+function loadDemoMeta(): MetaStatus {
+  try {
+    const saved = window.localStorage.getItem(DEMO_META_KEY)
+    return saved ? (JSON.parse(saved) as MetaStatus) : DEMO_META_EMPTY
+  } catch {
+    return DEMO_META_EMPTY
+  }
+}
+function saveDemoMeta(next: MetaStatus) {
+  try {
+    window.localStorage.setItem(DEMO_META_KEY, JSON.stringify(next))
+  } catch {
+    // modo privado: o demo só não lembra a conexão
+  }
+}
+const DEMO_META_PROFILES: SocialProfile[] = [
+  { id: 'sp-1', platform: 'instagram', name: 'Bela Cosméticos', username: 'belacosmeticos', photoUrl: null, active: true, client: null },
+  { id: 'sp-2', platform: 'facebook', name: 'Bela Cosméticos', username: null, photoUrl: null, active: true, client: null },
+  { id: 'sp-3', platform: 'instagram', name: 'Studio Fit', username: 'studiofit', photoUrl: null, active: true, client: null },
+]
+
+/**
+ * Conexão da AGÊNCIA com a Meta: Páginas do Facebook e Instagram
+ * profissionais dos clientes, usados no agendamento de publicações. Conectar,
+ * desconectar e vincular perfil a cliente é do owner. O callback do OAuth
+ * volta para `/configuracoes/integracoes?meta=conectado|erro|cancelado`.
+ */
+export const metaService = {
+  async getStatus(signal?: AbortSignal): Promise<MetaStatus> {
+    if (isDemo()) return delay(loadDemoMeta())
+    const res = await api.get<Raw>('/integrations/meta/status', { signal })
+    return mapMetaStatus(res)
+  },
+
+  /** URL do Facebook Login — navegar a janela inteira pra lá. */
+  async getConnectUrl(): Promise<string> {
+    if (isDemo()) {
+      saveDemoMeta({
+        configured: true,
+        connected: true,
+        facebookUserName: 'Você (demo)',
+        profiles: DEMO_META_PROFILES.map((profile) => ({ ...profile })),
+      })
+      return delay('/configuracoes/integracoes?meta=conectado', 400)
+    }
+    const res = await api.get<Raw>('/integrations/meta/connect')
+    return pick(res, ['url', 'authUrl'], '')
+  },
+
+  /** Busca de novo na Meta as Páginas/Instagram (ex.: cliente novo deu acesso). */
+  async syncProfiles(): Promise<SocialProfile[]> {
+    if (isDemo()) return delay(loadDemoMeta().profiles, 500)
+    const res = await api.post('/integrations/meta/profiles/sync', {})
+    return asArray(res).map(mapSocialProfile)
+  },
+
+  async linkProfile(profileId: string, clientId: string | null): Promise<SocialProfile> {
+    if (isDemo()) {
+      const client = clientId ? demoClients.find((c) => c.id === clientId) : null
+      const current = loadDemoMeta()
+      const next = {
+        ...current,
+        profiles: current.profiles.map((profile) =>
+          profile.id === profileId
+            ? { ...profile, client: client ? { id: client.id, name: client.name } : null }
+            : profile,
+        ),
+      }
+      saveDemoMeta(next)
+      const updated = next.profiles.find((profile) => profile.id === profileId)
+      if (!updated) throw new ApiError('Perfil não encontrado.', 404)
+      return delay(updated, 200)
+    }
+    const res = await api.patch<Raw>(`/integrations/meta/profiles/${profileId}`, {
+      clienteId: clientId,
+    })
+    return mapSocialProfile(res)
+  },
+
+  async disconnect(): Promise<void> {
+    if (isDemo()) {
+      saveDemoMeta(DEMO_META_EMPTY)
+      return delay(undefined, 300)
+    }
+    await api.delete('/integrations/meta/disconnect')
+  },
+}
+
+/* ------------------------- insights das redes (IG/FB) ------------------------- */
+
+function mapSocialMetrics(raw: Raw): SocialMetrics {
+  const num = (keys: string[]) => {
+    const value = pick<unknown>(raw, keys, undefined)
+    return typeof value === 'number' && Number.isFinite(value) ? value : undefined
+  }
+  return {
+    views: num(['views']),
+    reach: num(['alcance', 'reach']),
+    likes: num(['curtidas', 'likes']),
+    comments: num(['comentarios', 'comments']),
+    shares: num(['compartilhamentos', 'shares']),
+    saves: num(['salvamentos', 'saves', 'saved']),
+    interactions: num(['interacoes', 'interactions']),
+    clicks: num(['cliques', 'clicks']),
+    avgWatchMs: num(['tempoMedioMs', 'avgWatchMs']),
+  }
+}
+
+function mapClientSocialInsights(raw: Raw): ClientSocialInsights {
+  return {
+    days: Number(pick(raw, ['dias', 'days'], 30)) || 30,
+    profiles: asArray(pick(raw, ['perfis', 'profiles'], [])).map((p: Raw) => {
+      const totals = pick<Raw>(p, ['totais', 'totals'], {})
+      return {
+        id: String(pick(p, ['id'], cryptoId())),
+        platform: pick<string>(p, ['plataforma', 'platform'], 'instagram') === 'facebook' ? 'facebook' : 'instagram',
+        name: pick(p, ['nome', 'name'], ''),
+        username: pick<string | null>(p, ['username'], null),
+        photoUrl: pick<string | null>(p, ['fotoUrl', 'photoUrl'], null),
+        active: Boolean(pick(p, ['ativo', 'active'], true)),
+        followers: pick<number | null>(p, ['seguidores', 'followers'], null),
+        syncedAt: pick<string | null>(p, ['sincronizadoEm', 'syncedAt'], null),
+        error: pick<string | null>(p, ['erro', 'error'], null),
+        totals: { ...mapSocialMetrics(totals), posts: Number(pick(totals, ['publicacoes', 'posts'], 0)) || 0 },
+      }
+    }),
+    posts: asArray(pick(raw, ['publicacoes', 'posts'], [])).map((m: Raw) => ({
+      id: String(pick(m, ['id'], cryptoId())),
+      profileId: String(pick(m, ['profileId'], '')),
+      platform: pick<string>(m, ['plataforma', 'platform'], 'instagram') === 'facebook' ? 'facebook' : 'instagram',
+      kind: pick(m, ['tipo', 'kind'], 'FEED'),
+      mediaType: pick<string | null>(m, ['midiaTipo', 'mediaType'], null),
+      caption: pick<string | null>(m, ['legenda', 'caption'], null),
+      thumbUrl: pick<string | null>(m, ['thumbUrl'], null),
+      permalink: pick<string | null>(m, ['permalink'], null),
+      publishedAt: pick(m, ['publicadoEm', 'publishedAt'], new Date().toISOString()),
+      metrics: mapSocialMetrics(pick<Raw>(m, ['metricas', 'metrics'], {})),
+    })),
+  }
+}
+
+function demoClientSocialInsights(clientId: string, days: number): ClientSocialInsights {
+  // Números determinísticos por cliente, pra tela não "pular" a cada refetch.
+  let seed = [...clientId].reduce((acc, ch) => acc + ch.charCodeAt(0), 7)
+  const rand = (max: number) => {
+    seed = (seed * 9301 + 49297) % 233280
+    return Math.floor((seed / 233280) * max)
+  }
+  const profiles = [
+    { id: `${clientId}-ig`, platform: 'instagram' as const, name: 'Perfil do cliente', username: 'cliente.oficial' },
+    { id: `${clientId}-fb`, platform: 'facebook' as const, name: 'Página do cliente', username: null },
+  ]
+  const posts: SocialInsightsPost[] = []
+  const count = Math.max(3, Math.round(days / 3))
+  for (let i = 0; i < count; i++) {
+    const profile = profiles[i % 3 === 2 ? 1 : 0]
+    const ig = profile.platform === 'instagram'
+    const views = 800 + rand(25000)
+    const likes = Math.round(views * (0.02 + rand(60) / 1000))
+    const comments = Math.round(likes * 0.06)
+    const shares = Math.round(likes * 0.1)
+    const saves = ig ? Math.round(likes * 0.12) : undefined
+    posts.push({
+      id: `${clientId}-m${i}`,
+      profileId: profile.id,
+      platform: profile.platform,
+      kind: ig ? (i % 2 === 0 ? 'REELS' : 'FEED') : 'post',
+      mediaType: 'VIDEO',
+      caption: ['Bastidores da gravação de hoje 🎬', 'Lançamento da nova coleção ✨', 'Dica rápida do especialista', 'Depoimento de cliente 💬', 'Promo da semana — corre!'][i % 5],
+      thumbUrl: null,
+      permalink: null,
+      publishedAt: new Date(Date.now() - (i * days * 86_400_000) / count - 3_600_000).toISOString(),
+      metrics: {
+        views,
+        reach: Math.round(views * 0.7),
+        likes,
+        comments,
+        shares,
+        saves,
+        interactions: likes + comments + shares + (saves ?? 0),
+        avgWatchMs: ig && i % 2 === 0 ? 4000 + rand(9000) : undefined,
+      },
+    })
+  }
+  return {
+    days,
+    profiles: profiles.map((profile) => {
+      const own = posts.filter((post) => post.profileId === profile.id)
+      const sum = (key: keyof SocialMetrics) => own.reduce((acc, post) => acc + (post.metrics[key] ?? 0), 0)
+      return {
+        ...profile,
+        photoUrl: null,
+        active: true,
+        followers: profile.platform === 'instagram' ? 12480 : 3310,
+        syncedAt: new Date(Date.now() - 2 * 3_600_000).toISOString(),
+        error: null,
+        totals: {
+          posts: own.length,
+          views: sum('views'),
+          reach: sum('reach'),
+          likes: sum('likes'),
+          comments: sum('comments'),
+          shares: sum('shares'),
+          saves: sum('saves'),
+          interactions: sum('interactions'),
+        },
+      }
+    }),
+    posts,
+  }
+}
+
+/**
+ * Insights do Instagram/Facebook de um cliente: TODAS as publicações dos
+ * perfis vinculados a ele (não só as feitas pelo Check). O back guarda em
+ * cache e atualiza 1x/dia; `refresh` força uma leitura na Meta (limitada a
+ * 1 a cada 10 min por perfil).
+ */
+export const socialInsightsService = {
+  async forClient(clientId: string, days: number, signal?: AbortSignal): Promise<ClientSocialInsights> {
+    if (isDemo()) return delay(demoClientSocialInsights(clientId, days))
+    const res = await api.get<Raw>(`/social-insights/clientes/${clientId}?dias=${days}`, { signal })
+    return mapClientSocialInsights(res)
+  },
+
+  async refresh(clientId: string, days: number): Promise<ClientSocialInsights> {
+    if (isDemo()) return delay(demoClientSocialInsights(clientId, days), 900)
+    const res = await api.post<Raw>(`/social-insights/clientes/${clientId}/atualizar?dias=${days}`, {})
+    return mapClientSocialInsights(res)
+  },
+}
+
+/* --------------------------- publicações (IG/FB) --------------------------- */
+
+const SOCIAL_FORMATS: SocialFormat[] = ['ig_feed', 'ig_reels', 'ig_story', 'fb_video', 'fb_reel']
+const SOCIAL_STATUSES: SocialPostStatus[] = ['agendado', 'publicando', 'publicado', 'parcial', 'erro', 'cancelado']
+
+function normalizeSocialStatus(value: unknown): SocialPostStatus {
+  return SOCIAL_STATUSES.includes(value as SocialPostStatus) ? (value as SocialPostStatus) : 'agendado'
+}
+
+function mapScheduledPostTarget(raw: Raw): ScheduledPostTarget {
+  const profile = mapSocialProfile(pick<Raw>(raw, ['profile', 'perfil'], {}))
+  const format = pick<string>(raw, ['formato', 'format'], 'ig_feed')
+  return {
+    id: String(pick(raw, ['id'], cryptoId())),
+    format: SOCIAL_FORMATS.includes(format as SocialFormat) ? (format as SocialFormat) : 'ig_feed',
+    status: normalizeSocialStatus(pick(raw, ['status'], 'agendado')),
+    permalink: pick<string | null>(raw, ['permalink'], null),
+    error: pick<string | null>(raw, ['erro', 'error'], null),
+    attempts: Number(pick(raw, ['tentativas', 'attempts'], 0)) || 0,
+    publishedAt: pick<string | null>(raw, ['publicadoEm', 'publishedAt'], null),
+    profile: {
+      id: profile.id,
+      platform: profile.platform,
+      name: profile.name,
+      username: profile.username,
+      photoUrl: profile.photoUrl,
+      active: profile.active,
+    },
+  }
+}
+
+function mapScheduledPost(raw: Raw): ScheduledPost {
+  const video = pick<Raw>(raw, ['video'], {})
+  const client = pick<Raw | null>(raw, ['cliente', 'client'], null)
+  const author = pick<Raw | null>(raw, ['criadoPor', 'createdBy'], null)
+  return {
+    id: String(pick(raw, ['id'], cryptoId())),
+    caption: pick(raw, ['legenda', 'caption'], ''),
+    scheduledAt: pick(raw, ['agendadoPara', 'scheduledAt'], new Date().toISOString()),
+    status: normalizeSocialStatus(pick(raw, ['status'], 'agendado')),
+    createdAt: pick<string | null>(raw, ['criadoEm', 'createdAt'], null),
+    video: {
+      id: String(pick(video, ['id'], '')),
+      title: pick(video, ['nomeArquivo', 'titulo', 'title'], 'Vídeo'),
+      posterUrl: pick<string | null>(video, ['thumbnailUrl', 'posterUrl'], null),
+      projectId: pick<string | null>(video, ['projectId', 'projetoId'], null),
+    },
+    client: client ? { id: String(pick(client, ['id'], '')), name: pick(client, ['nome', 'name'], '') } : null,
+    createdBy: author ? { id: String(pick(author, ['id'], '')), name: pick(author, ['nome', 'name'], '') } : null,
+    targets: asArray(pick(raw, ['targets', 'destinos'], [])).map(mapScheduledPostTarget),
+  }
+}
+
+export interface ScheduledPostInput {
+  videoId: string
+  caption: string
+  /** ISO; `null` = publicar agora. */
+  scheduledAt: string | null
+  targets: { profileId: string; format: SocialFormat }[]
+}
+
+// Demo: publicações ficam no localStorage e "saem" sozinhas quando o horário
+// passa (na próxima leitura), pra dar pra ver o ciclo completo no planejador.
+const DEMO_SOCIAL_KEY = 'aprova_demo_social_posts'
+function loadDemoSocialPosts(): ScheduledPost[] {
+  let posts: ScheduledPost[] = []
+  try {
+    const saved = window.localStorage.getItem(DEMO_SOCIAL_KEY)
+    posts = saved ? (JSON.parse(saved) as ScheduledPost[]) : []
+  } catch {
+    posts = []
+  }
+  const now = Date.now()
+  let changed = false
+  for (const post of posts) {
+    if (post.status !== 'agendado' || new Date(post.scheduledAt).getTime() > now) continue
+    changed = true
+    for (const target of post.targets) {
+      if (target.status !== 'agendado') continue
+      target.status = 'publicado'
+      target.publishedAt = post.scheduledAt
+      target.attempts = 1
+      target.permalink =
+        target.profile.platform === 'instagram'
+          ? `https://www.instagram.com/${target.profile.username ?? ''}`
+          : 'https://www.facebook.com/'
+    }
+    post.status = demoAggregate(post.targets)
+  }
+  if (changed) saveDemoSocialPosts(posts)
+  return posts
+}
+function saveDemoSocialPosts(posts: ScheduledPost[]) {
+  try {
+    window.localStorage.setItem(DEMO_SOCIAL_KEY, JSON.stringify(posts))
+  } catch {
+    // modo privado
+  }
+}
+function demoAggregate(targets: ScheduledPostTarget[]): SocialPostStatus {
+  const live = targets.map((t) => t.status).filter((s) => s !== 'cancelado')
+  if (live.length === 0) return 'cancelado'
+  if (live.includes('publicando')) return 'publicando'
+  if (live.includes('agendado')) return 'agendado'
+  if (live.every((s) => s === 'publicado')) return 'publicado'
+  if (live.every((s) => s === 'erro')) return 'erro'
+  return 'parcial'
+}
+function demoSocialPost(id: string): ScheduledPost {
+  const post = loadDemoSocialPosts().find((p) => p.id === id)
+  if (!post) throw new ApiError('Publicação não encontrada.', 404)
+  return post
+}
+function demoReplaceSocialPost(updated: ScheduledPost): ScheduledPost {
+  saveDemoSocialPosts(loadDemoSocialPosts().map((p) => (p.id === updated.id ? updated : p)))
+  return updated
+}
+
+export const socialPostService = {
+  async list(range: { from?: string; to?: string; videoId?: string } = {}, signal?: AbortSignal): Promise<ScheduledPost[]> {
+    if (isDemo()) {
+      const posts = loadDemoSocialPosts().filter(
+        (p) =>
+          (!range.from || p.scheduledAt >= range.from) &&
+          (!range.to || p.scheduledAt <= range.to) &&
+          (!range.videoId || p.video.id === range.videoId),
+      )
+      return delay(posts.sort((a, b) => a.scheduledAt.localeCompare(b.scheduledAt)))
+    }
+    const res = await api.get('/social-posts', {
+      query: { from: range.from, to: range.to, videoId: range.videoId },
+      signal,
+    })
+    return asArray(res).map(mapScheduledPost)
+  },
+
+  async create(input: ScheduledPostInput): Promise<ScheduledPost> {
+    if (isDemo()) {
+      const video = resolveLatestVersions(demoVideos).find((v) => v.id === input.videoId)
+      const project = demoProjects.find((p) => p.id === video?.projectId)
+      const client = demoClients.find((c) => c.id === project?.clientId) ?? null
+      const profiles = loadDemoMeta().profiles
+      const post: ScheduledPost = {
+        id: cryptoId(),
+        caption: input.caption,
+        scheduledAt: input.scheduledAt ?? new Date().toISOString(),
+        status: 'agendado',
+        createdAt: new Date().toISOString(),
+        video: {
+          id: input.videoId,
+          title: video?.title ?? 'Vídeo',
+          posterUrl: video?.posterUrl ?? null,
+          projectId: video?.projectId ?? null,
+        },
+        client: client ? { id: client.id, name: client.name } : null,
+        createdBy: { id: demoUser.id, name: demoUser.name },
+        targets: input.targets.map((t) => {
+          const profile = profiles.find((p) => p.id === t.profileId)
+          return {
+            id: cryptoId(),
+            format: t.format,
+            status: 'agendado' as const,
+            permalink: null,
+            error: null,
+            attempts: 0,
+            publishedAt: null,
+            profile: {
+              id: t.profileId,
+              platform: profile?.platform ?? 'instagram',
+              name: profile?.name ?? '',
+              username: profile?.username ?? null,
+              photoUrl: profile?.photoUrl ?? null,
+              active: true,
+            },
+          }
+        }),
+      }
+      saveDemoSocialPosts([...loadDemoSocialPosts(), post])
+      return delay(input.scheduledAt ? post : demoSocialPost(post.id), 500)
+    }
+    const res = await api.post<Raw>('/social-posts', {
+      videoId: input.videoId,
+      legenda: input.caption,
+      ...(input.scheduledAt && { agendadoPara: input.scheduledAt }),
+      targets: input.targets.map((t) => ({ profileId: t.profileId, formato: t.format })),
+    })
+    return mapScheduledPost(res)
+  },
+
+  async update(id: string, patch: { caption?: string; scheduledAt?: string }): Promise<ScheduledPost> {
+    if (isDemo()) {
+      const post = demoSocialPost(id)
+      return delay(
+        demoReplaceSocialPost({
+          ...post,
+          caption: patch.caption ?? post.caption,
+          scheduledAt: patch.scheduledAt ?? post.scheduledAt,
+        }),
+        300,
+      )
+    }
+    const res = await api.patch<Raw>(`/social-posts/${id}`, {
+      ...(patch.caption !== undefined && { legenda: patch.caption }),
+      ...(patch.scheduledAt !== undefined && { agendadoPara: patch.scheduledAt }),
+    })
+    return mapScheduledPost(res)
+  },
+
+  /** Cancela o que ainda não saiu (o que já foi publicado continua no ar). */
+  async cancel(id: string): Promise<ScheduledPost> {
+    if (isDemo()) {
+      const post = demoSocialPost(id)
+      const targets = post.targets.map((t) =>
+        t.status === 'agendado' ? { ...t, status: 'cancelado' as const } : t,
+      )
+      return delay(demoReplaceSocialPost({ ...post, targets, status: demoAggregate(targets) }), 300)
+    }
+    const res = await api.delete<Raw>(`/social-posts/${id}`)
+    return mapScheduledPost(res)
+  },
+
+  async retry(postId: string, targetId: string): Promise<ScheduledPost> {
+    if (isDemo()) {
+      const post = demoSocialPost(postId)
+      const targets = post.targets.map((t) =>
+        t.id === targetId ? { ...t, status: 'publicado' as const, error: null, publishedAt: new Date().toISOString() } : t,
+      )
+      return delay(demoReplaceSocialPost({ ...post, targets, status: demoAggregate(targets) }), 500)
+    }
+    const res = await api.post<Raw>(`/social-posts/${postId}/targets/${targetId}/retry`, {})
+    return mapScheduledPost(res)
   },
 }
 

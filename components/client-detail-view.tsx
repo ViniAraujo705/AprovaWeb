@@ -30,7 +30,9 @@ import {
   LayoutDashboard,
   Paperclip,
   MessageSquare,
+  BarChart3,
 } from 'lucide-react'
+import { ClientInsights } from '@/components/client-insights'
 import {
   calendarService,
   clientActivityService,
@@ -146,13 +148,14 @@ export function ClientDetailView({ id }: { id: string }) {
   )
 }
 
-type ClientTab = 'overview' | 'projects' | 'content' | 'approvals' | 'calendar' | 'files' | 'history'
+type ClientTab = 'overview' | 'projects' | 'content' | 'approvals' | 'social' | 'calendar' | 'files' | 'history'
 
 const clientTabs: { id: ClientTab; label: string; icon: typeof LayoutDashboard }[] = [
   { id: 'overview', label: 'Visão geral', icon: LayoutDashboard },
   { id: 'projects', label: 'Projetos', icon: FolderOpen },
   { id: 'content', label: 'Conteúdos', icon: FileVideo },
   { id: 'approvals', label: 'Aprovações', icon: CheckCircle2 },
+  { id: 'social', label: 'Redes', icon: BarChart3 },
   { id: 'calendar', label: 'Calendário', icon: CalendarDays },
   { id: 'files', label: 'Arquivos', icon: Paperclip },
   { id: 'history', label: 'Histórico', icon: History },
@@ -240,6 +243,7 @@ function ClientWorkspace({
           <ClientVideos videos={[...changesVideos, ...pendingVideos, ...approvedVideos]} loading={projects.loading || videos.loading} error={projects.error ?? videos.error} approvalOnly />
         </div>
       )}
+      {tab === 'social' && <ClientInsights clientId={client.id} />}
       {tab === 'calendar' && <ClientCalendar events={clientEvents} loading={events.loading} error={events.error} />}
       {tab === 'files' && <ClientFiles clientId={client.id} />}
       {tab === 'history' && <ClientHistory clientId={client.id} />}
